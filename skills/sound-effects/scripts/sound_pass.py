@@ -4,7 +4,7 @@ Approach credit: Vox (@Voxyz_ai), x.com/Voxyz_ai/status/2109358372873183564
 Usage: sound_pass.py --video silent.mp4 --cues cues.json --music track.mp3 --manifest ../sfx/manifest.json --out outdir
 Needs ffmpeg, python libs: librosa soundfile numpy scipy matplotlib.
 """
-import argparse,json,os,re,subprocess,random
+import argparse,json,os,re,subprocess,random,shutil,tempfile
 import numpy as np,librosa,soundfile as sf
 from scipy.signal import butter,sosfiltfilt,find_peaks
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
@@ -12,6 +12,7 @@ SR=48000
 ap=argparse.ArgumentParser()
 for a in ['video','cues','music','manifest','out']: ap.add_argument('--'+a,required=True)
 ap.add_argument('--music-db',type=float,default=-12.0)
+ap.add_argument('--music-fade',type=float,default=0.6,help='seconds over which the music fades out, ending with the video')
 ap.add_argument('--music-source',default=None,help='where the music came from (track, artist, link), for CREDITS.txt')
 ap.add_argument('--music-license',default=None,help='the music licence the user confirmed, e.g. "Mixkit Stock Music Free License"')
 ap.add_argument('--use-case',default=None,help='where the video will be published, e.g. "YouTube and Instagram"; checked against known licence limits')
@@ -31,12 +32,19 @@ tempo,bf=librosa.beat.beat_track(y=y,sr=SR); beats=librosa.frames_to_time(bf,sr=
 low=sosfiltfilt(butter(4,120,'low',fs=SR,output='sos'),y)
 env=np.abs(low); hop=240; envd=env[:len(env)//hop*hop].reshape(-1,hop).max(1); te=np.arange(len(envd))*hop/SR
 pk,_=find_peaks(envd,height=envd.max()*0.5,distance=int(period*0.6*SR/hop)); kicks=te[pk]
-def offs(g): return np.array([kicks[np.argmin(np.abs(kicks-b))]-b for b in g if kicks.size])
-o=offs(beats); med=float(np.median(o)) if o.size else 0.0
+# A beat's kick is the nearest one within half a beat; beats without one don't vote (a track with
+# few or no kicks would otherwise "shift" the grid by seconds). Offsets are averaged as phases, so
+# kicks sitting between the beats (librosa on the off-beat) read as half a beat, not as zero.
+def offs(g):
+  if not kicks.size: return np.array([])
+  d=np.array([kicks[np.argmin(np.abs(kicks-b))]-b for b in g]); return d[np.abs(d)<=period/2]
+o=offs(beats); ph=np.exp(2j*np.pi*o/period)
+R=float(abs(ph.mean())) if o.size else 0.0; med=float(np.angle(ph.mean())*period/(2*np.pi)) if o.size else 0.0
+steady=o.size>=max(4,len(beats)//4) and R>=0.5
 grid=beats.copy(); shifted=False
-if abs(med)>0.03:
+if steady and abs(med)>0.03:
   grid=beats+med; shifted=True
-log.append(f"librosa tempo {float(np.atleast_1d(tempo)[0]):.1f} BPM, beat period {period:.3f}s. Kicks (<120 Hz) vs librosa grid: median offset {med*1000:+.0f} ms -> {'SHIFTED whole grid' if shifted else 'grid OK'}.")
+log.append(f"librosa tempo {float(np.atleast_1d(tempo)[0]):.1f} BPM, beat period {period:.3f}s. "+(f"Kicks (<120 Hz) vs librosa grid: {o.size} of {len(beats)} beats have a kick within half a beat, mean offset {med*1000:+.0f} ms -> {'SHIFTED whole grid' if shifted else 'grid OK'}." if steady else f"No steady kick drum below 120 Hz ({o.size} of {len(beats)} beats have one within half a beat, phase agreement {R:.2f}): grid not shifted, check beatgrid.png by eye."))
 fig,ax=plt.subplots(2,1,figsize=(12,5),sharex=True); w=4*4*period; m=te<w
 for a_,g,lab in [(ax[0],beats,'librosa grid'),(ax[1],grid,'checked grid')]:
   a_.plot(te[m],envd[m],lw=.8); [a_.axvline(b,color='r',lw=1) for b in g if b<w]; a_.set_title(f'{lab}: waveform <120 Hz vs beat lines (first 4 bars)')
@@ -44,7 +52,7 @@ plt.tight_layout(); plt.savefig(f'{A.out}/beatgrid.png',dpi=90); plt.close()
 # 2. align music so hard cuts land on beats (can't change the animation -> move where the music starts)
 hard=[c['t'] for c in cues if c['type'] in('scene_cut','reveal')]
 best=None
-for s in np.arange(0,min(period*8,len(y)/SR-dur),0.005):
+for s in np.arange(0,max(0.005,min(period*8,len(y)/SR-dur)),0.005):  # a track shorter than the video still gets s=0
   e=sum(min(abs((grid-s)-t)) for t in hard)
   if best is None or e<best[0]: best=(e,s)
 mstart=float(best[1]); vgrid=grid-mstart
@@ -81,9 +89,12 @@ def pick(cat,want=None,idx=None,pin=None):
   sw=swaps.get(str(idx)) or pin  # swaps.json wins, then the cue's own "sfx"
   pool=alts(cat)
   if sw and sw!='auto':
+    # match the file, the runtime URL, or the file without its extension (soundcn sounds were .mp3 before
+    # soundcn.py saved them as .wav, so an older swaps.json or "sfx" may still name the .mp3)
     for e in pool+[kit_entry(cat)]:
-      if e and (e.get('file')==sw or e.get('runtime_url')==sw or os.path.splitext(e.get('file') or '')[0]==sw): return e
-    if sw==pin: raise SystemExit(f"cue {idx}: sfx '{pin}' is not in the library for category '{cat}' (fetch it with soundcn.py, or check alt_categories)")
+      if e and (e.get('file')==sw or e.get('runtime_url')==sw or os.path.splitext(e.get('file') or '')[0] in (sw,os.path.splitext(sw)[0])): return e
+    # never fall back to the kit quietly: the user asked for this sound
+    raise SystemExit(f"cue {idx}: {'sfx' if sw==pin else 'swaps.json'} names '{sw}', which is not in the library for category '{cat}' (fetch it with soundcn.py into this --out, or check alt_categories)")
   if sw=='auto' or not kit_entry(cat):
     c=[e for e in pool if not want or e.get('length') in (None,want)] or pool
     return random.choice(c)
@@ -108,12 +119,24 @@ for idx,c in enumerate(cues):
   placed.append({**c,'idx':idx,'category':cat,'sfx':e.get('file') or e.get('runtime_url'),'sfx_path':fetch(e),'source_url':e.get('source_url') or e.get('source_page'),'license':e.get('license'),'credit':e.get('credit') or e.get('attribution') or 'Mixkit','start':round(start,3),'gain_db':gain,'alternatives':[{'id':x.get('file') or x.get('runtime_url'),'play':(os.path.relpath(x['path'],A.out) if x.get('path') else x.get('runtime_url')),'source_url':x.get('source_url') or x.get('source_page'),'license':x.get('license'),'label':x.get('note') or x.get('title') or os.path.basename(x.get('file') or x.get('runtime_url'))} for x in alts(cat)][:12]})
 # music bed
 yt,_=librosa.load(A.music,sr=SR,mono=False); yt=np.atleast_2d(yt); yt=(np.vstack([yt,yt]) if yt.shape[0]==1 else yt).T
-seg=yt[int(mstart*SR):int(mstart*SR)+len(mix)]; seg=seg*10**(A.music_db/20)
-f=int(.6*SR); seg[-f:]*=np.linspace(1,0,f)[:,None]; mix[:len(seg)]+=seg
-mix=mix[:int(dur*SR)]; sf.write(f'{A.out}/mix_raw.wav',mix,SR)
+# Cut the bed to the video's length before fading, so the fade-out ends with the video (fading the
+# extra second of mix headroom faded only audio that is cut off below). 10 ms fade-in: the music
+# usually starts mid-waveform, which would click.
+seg=yt[int(mstart*SR):int(mstart*SR)+int(dur*SR)]*10**(A.music_db/20)
+fi=min(len(seg),int(.01*SR)); seg[:fi]*=np.linspace(0,1,fi)[:,None]
+f=min(len(seg),int(A.music_fade*SR))
+if f>0: seg[-f:]*=np.linspace(1,0,f)[:,None]
+mix[:len(seg)]+=seg
+if len(seg)<int(dur*SR): log.append(f"WARNING: the music ends {len(seg)/SR:.2f}s into the video ({dur:.2f}s long); pick a longer track or loop it.")
+log.append(f"Music bed: {A.music_db:+.1f} dB, 10 ms fade-in, {f/SR:.2f}s fade-out ending at {min(len(seg),int(dur*SR))/SR:.2f}s.")
+# 32-bit float: SFX plus music can sum past 0 dBFS before the loudness pass; 16-bit would clip it here.
+mix=mix[:int(dur*SR)]; sf.write(f'{A.out}/mix_raw.wav',mix,SR,subtype='FLOAT')
+log.append(f"Raw mix peak before the loudness pass: {20*np.log10(np.abs(mix).max()+1e-12):+.1f} dBFS.")
 # 4. loudness: measure the exported MP4, adjust, repeat
+# alimiter looks ahead by its attack time (5 ms) and delays the audio by that much unless latency=1 (FFmpeg 5.1+)
+lat=':latency=1' if 'latency' in run(['ffmpeg','-hide_banner','-h','filter=alimiter']).stdout else ''
 def export(gain_db,limit):
-  af=f"volume={gain_db}dB"+(f",alimiter=limit={limit}:level=false" if limit else "")
+  af=f"volume={gain_db}dB"+(f",alimiter=limit={limit}:level=false{lat}" if limit else "")
   run(['ffmpeg','-y','-v','error','-i',A.video,'-i',f'{A.out}/mix_raw.wav','-map','0:v','-map','1:a','-c:v','copy','-af',af,'-c:a','aac','-b:a','256k','-shortest',f'{A.out}/after.mp4'])
 def measure(p,mono=False):
   cmd=['ffmpeg','-nostats','-i',p]+(['-ac','1'] if mono else [])+['-af','ebur128=peak=true','-f','null','-']
@@ -124,18 +147,21 @@ for it in range(10):
   if abs(I+16)<=0.5 and P< -4: break
   if P>=-4: lim=round((lim or 0.6)*0.9,3)
   if abs(I+16)>0.5: g+=(-16-I)
+if lim and not lat: log.append("NOTE: this FFmpeg's alimiter has no latency option (FFmpeg 5.1+), so the audio in after.mp4 is 5 ms late. Harmless, but update FFmpeg.")
 Im,Pm=measure(f'{A.out}/after.mp4',mono=True)
 log.append(f"FINAL after.mp4: {I:.1f} LUFS integrated, true peak {P:.1f} dBFS. Mono downmix: {Im:.1f} LUFS, peak {Pm:.1f} dBFS.")
 # 5. proof: frames before/after each cue + waveform window
-run(['ffmpeg','-y','-v','error','-i',f'{A.out}/after.mp4','-ac','1','-ar',str(SR),'/tmp/after_audio.wav']); au,_=librosa.load('/tmp/after_audio.wav',sr=SR,mono=True)
+tmp=tempfile.mkdtemp(prefix='sound-pass-')  # per run: fixed /tmp names let two runs overwrite each other's proof frames
+run(['ffmpeg','-y','-v','error','-i',f'{A.out}/after.mp4','-ac','1','-ar',str(SR),f'{tmp}/after_audio.wav']); au,_=librosa.load(f'{tmp}/after_audio.wav',sr=SR,mono=True)
 for k,c in enumerate(placed):
   for tag,dt in (('a',-0.1),('b',0.15)):
-    run(['ffmpeg','-y','-v','error','-ss',f"{max(0,c['t']+dt):.3f}",'-i',f'{A.out}/after.mp4','-frames:v','1','-vf','scale=320:-1',f'/tmp/cue{k}{tag}.png'])
+    run(['ffmpeg','-y','-v','error','-ss',f"{max(0,c['t']+dt):.3f}",'-i',f'{A.out}/after.mp4','-frames:v','1','-vf','scale=320:-1',f'{tmp}/cue{k}{tag}.png'])
   fig,ax=plt.subplots(1,3,figsize=(12,2.6),gridspec_kw={'width_ratios':[1,1,2]})
-  for j,tag in enumerate('ab'): ax[j].imshow(plt.imread(f'/tmp/cue{k}{tag}.png')); ax[j].axis('off'); ax[j].set_title(('before ' if tag=='a' else 'after ')+'cue')
+  for j,tag in enumerate('ab'): ax[j].imshow(plt.imread(f'{tmp}/cue{k}{tag}.png')); ax[j].axis('off'); ax[j].set_title(('before ' if tag=='a' else 'after ')+'cue')
   s0=max(0,c['t']-0.5); s1=min(dur,c['t']+0.8); seg=au[int(s0*SR):int(s1*SR)]
   ax[2].plot(np.linspace(s0,s1,len(seg)),seg,lw=.4); ax[2].axvline(c['t'],color='r'); ax[2].set_title(f"cue {k} @ {c['t']:.2f}s {c['type']} <- {os.path.basename(c['sfx'])}",fontsize=8)
   plt.tight_layout(); plt.savefig(f"{A.out}/checks/cue-{k:02d}.png",dpi=80); plt.close()
+shutil.rmtree(tmp,ignore_errors=True)
 # credits + licence check: only CC0 and Mixkit Free License count as known free licences; anything else is named as unknown
 allman={}
 for e in man.get('bundled',[])+man.get('runtime',[])+man.get('default_kit',[]): allman[e.get('file') or e.get('runtime_url')]=e

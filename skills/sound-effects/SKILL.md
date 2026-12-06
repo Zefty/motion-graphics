@@ -81,14 +81,14 @@ The cue types map to library categories (`category_map` in the manifest):
 Use one sound per cue. Vary takes within a category so repeats don't sound robotic.
 
 ## 3. Beat grid, and check it
-Run `librosa.beat.beat_track`. **librosa sometimes locks onto the off-beat.** Low-pass the music below 120 Hz, plot it against the beat lines for the first 4 bars, and compare where the kicks land. If the kicks don't sit on the lines, shift the whole grid by the median offset and plot again. Show the user `beatgrid.png`.
+Run `librosa.beat.beat_track`. **librosa sometimes locks onto the off-beat.** Low-pass the music below 120 Hz, plot it against the beat lines for the first 4 bars, and compare where the kicks land. If the kicks don't sit on the lines, shift the whole grid by their offset and plot again: match each beat to the nearest kick within half a beat and average those offsets as phases (so kicks halfway between the lines read as half a beat, not zero). Only shift when the kick is steady (a kick on at least a quarter of the beats, and the offsets agree); a track with little or no kick stays as it is, so check its plot by eye. Show the user `beatgrid.png`.
 
 ## 4. Put the big moves on the beat
 Hard cuts and reveals should land on a beat. If you can change the animation timings, change them. If you can't, move where the music starts (search offsets and pick the one with the smallest cut-to-beat error). Report the error per cut in ms.
 
 ## 5. Place SFX and mix
 Priority: **voiceover > SFX > music.** The music bed sits around -12 dB under the SFX and ducks under any voiceover by 8–12 dB.
-Target **about -16 LUFS integrated** with **true peak below -4 dBFS**, so nothing clips after AAC compression or on a phone speaker. Export, measure, adjust gain or add a limiter, then export and measure again:
+Target **about -16 LUFS integrated** with **true peak below -4 dBFS**, so nothing clips after AAC compression or on a phone speaker. `--music-db` is a gain on the track as it comes, not a target level, and peak-normalised sounds differ a lot in loudness (a dense jingle sits about 20 LU above a click with the same peak), so after a run measure how far each effect stands above the music, not just the total. The music fades out over `--music-fade` seconds (default 0.6), ending with the video. Export, measure, adjust gain or add a limiter, then export and measure again:
 ```
 ffmpeg -nostats -i after.mp4 -af ebur128=peak=true -f null - 2>&1 | tail -12
 ffmpeg -nostats -i after.mp4 -ac 1 -af ebur128=peak=true -f null - 2>&1 | tail -12   # mono check
@@ -111,8 +111,8 @@ python3 scripts/soundcn.py search chime success --out out/          # name, leng
 python3 scripts/soundcn.py fetch success-chime:ding jingles-steel-04:ding --out out/
 python3 scripts/soundcn.py fetch click-soft:click --out out/ --kit  # --kit: make it that category's default
 ```
-- `fetch` takes `name:category`; the category must be a library category (see `category_map` and `alt_categories` in `sfx/manifest.json`). It decodes each sound into `<out>/sound-effects-cache/soundcn/` and writes a manifest there. Pass that manifest to `sound_pass.py` with `--extra-manifest`.
-- To put one particular sound on one cue, add `"sfx": "<file or name>"` to that cue in `cues.json` (for example `"sfx": "success-chime"`). `swaps.json` still wins over it.
+- `fetch` takes `name:category`; the category must be a library category (see `category_map` and `alt_categories` in `sfx/manifest.json`). It decodes each sound, trims its leading silence and peak-normalises it to -3 dBFS like the bundled one-shots (soundcn's MP3s start with up to 0.1 s of silence, which would put a sound 3 frames late, and some peak above 0 dBFS), saves it as a 48 kHz WAV in `<out>/sound-effects-cache/soundcn/` and writes a manifest there. Pass that manifest to `sound_pass.py` with `--extra-manifest`.
+- To put one particular sound on one cue, add `"sfx": "<file or name>"` to that cue in `cues.json` (for example `"sfx": "success-chime"`). `swaps.json` still wins over it. A sound named there or in `swaps.json` must be in that cue's category pool, or the run stops and says so; it never falls back to the kit quietly.
 - **Licences:** only CC0 is fetched. soundcn also lists 110 World of Warcraft sounds owned by Blizzard (all rights reserved). Its website registry wrongly labels them "CC0, Kenney" (checked 6 Dec 2026), so the script reads licences from the GitHub registry and always excludes the `warcraft` category. Never fetch them by hand. soundcn has no page per sound; the source link is the registry item (`https://www.soundcn.xyz/r/<name>.json`), and the author is in its `author` field.
 - soundcn sounds are fetched into the user's project at runtime, never added to this skill's `sfx/` folder.
 
