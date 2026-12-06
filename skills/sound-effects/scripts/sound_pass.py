@@ -16,6 +16,7 @@ ap.add_argument('--music-source',default=None,help='where the music came from (t
 ap.add_argument('--music-license',default=None,help='the music licence the user confirmed, e.g. "Mixkit Stock Music Free License"')
 ap.add_argument('--use-case',default=None,help='where the video will be published, e.g. "YouTube and Instagram"; checked against known licence limits')
 ap.add_argument('--seed',type=int,default=7)
+ap.add_argument('--extra-manifest',action='append',default=[],help='another manifest (e.g. from scripts/soundcn.py fetch): its sounds join the library and its default_kit entries replace those categories in the kit')
 ap.add_argument('--swaps',default=None,help='swaps.json from report.html: {cue_index: file|runtime_url|"auto"}')
 A=ap.parse_args(); os.makedirs(A.out,exist_ok=True); os.makedirs(f'{A.out}/checks',exist_ok=True)
 random.seed(A.seed)
@@ -53,7 +54,12 @@ log.append(f"Music starts {mstart:.3f}s into the track. Cut-to-beat error: "+', 
 cmap=man['category_map']; lib={}
 for e in man.get('bundled',[]): lib.setdefault(e['category'],[]).append({**e,'path':os.path.join(base,e['file'])})
 for e in man.get('runtime',[]): lib.setdefault(e['category'],[]).append({**e,'path':None})
-kit={e['category']:e for e in man.get('default_kit',[])}
+kit={e['category']:{**e,'path':os.path.join(base,e['file']) if e.get('file') else None} for e in man.get('default_kit',[])}
+for xm in A.extra_manifest:
+  xb=os.path.dirname(os.path.abspath(xm)); x=json.load(open(xm))
+  for e in x.get('bundled',[]): lib.setdefault(e['category'],[]).insert(0,{**e,'path':os.path.join(xb,e['file'])})
+  for e in x.get('default_kit',[]): kit[e['category']]={**e,'path':os.path.join(xb,e['file'])}
+  log.append(f"Extra manifest {xm}: {len(x.get('bundled',[]))} sounds, kit overrides: {', '.join(e['category'] for e in x.get('default_kit',[])) or 'none'}.")
 cache=os.path.join(A.out,'sound-effects-cache'); os.makedirs(cache,exist_ok=True)
 def fetch(e):
   if e.get('path') and os.path.exists(e['path']): return e['path']
@@ -65,20 +71,19 @@ def fetch(e):
       raise SystemExit(f"Could not download runtime sound for '{e.get('category')}' from {url} (curl exit {r.returncode}: {r.stderr.strip()}). Check your connection, or pick a bundled sound via --swaps.")
   return f
 def kit_entry(cat):
-  k=kit.get(cat)
-  if not k: return None
-  return {**k,'path':os.path.join(base,k['file']) if k.get('file') else None}
+  return kit.get(cat)
 def alts(cat):
   out=[]
   for c in man.get('alt_categories',{}).get(cat,[cat]): out+=lib.get(c,[])
   return out
 swaps=json.load(open(A.swaps)) if A.swaps else {}
-def pick(cat,want=None,idx=None):
-  sw=swaps.get(str(idx))
+def pick(cat,want=None,idx=None,pin=None):
+  sw=swaps.get(str(idx)) or pin  # swaps.json wins, then the cue's own "sfx"
   pool=alts(cat)
   if sw and sw!='auto':
     for e in pool+[kit_entry(cat)]:
-      if e and (e.get('file')==sw or e.get('runtime_url')==sw): return e
+      if e and (e.get('file')==sw or e.get('runtime_url')==sw or os.path.splitext(e.get('file') or '')[0]==sw): return e
+    if sw==pin: raise SystemExit(f"cue {idx}: sfx '{pin}' is not in the library for category '{cat}' (fetch it with soundcn.py, or check alt_categories)")
   if sw=='auto' or not kit_entry(cat):
     c=[e for e in pool if not want or e.get('length') in (None,want)] or pool
     return random.choice(c)
@@ -90,7 +95,7 @@ def load(p):
   return a.T
 for idx,c in enumerate(cues):
   cat=cmap[c['type']]; want={'movement':'short','scene_cut':'short'}.get(c['type'])
-  e=pick(cat,want,idx); a=load(fetch(e))
+  e=pick(cat,want,idx,c.get('sfx')); a=load(fetch(e))
   gain=0.0; pre=0.0
   if c['type'] in('movement','scene_cut'): pre=2/fps; gain=-4
   if c['type']=='typing':
@@ -134,6 +139,9 @@ for k,c in enumerate(placed):
 # credits + licence check: only CC0 and Mixkit Free License count as known free licences; anything else is named as unknown
 allman={}
 for e in man.get('bundled',[])+man.get('runtime',[])+man.get('default_kit',[]): allman[e.get('file') or e.get('runtime_url')]=e
+for xm in A.extra_manifest:
+  x=json.load(open(xm))
+  for e in x.get('bundled',[])+x.get('default_kit',[]): allman[e['file']]=e
 def free(lic): l=(lic or ''); return 'CC0' in l or ('Mixkit' in l and 'Free License' in l and 'Restricted' not in l)
 def credit_line(c):
   e=allman.get(c['sfx'],{}); lic=c.get('license') or e.get('license') or 'licence unknown'

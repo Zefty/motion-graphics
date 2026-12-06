@@ -104,6 +104,18 @@ The bundled sounds are compressed OGG Vorbis previews (trimmed, normalised, ofte
 - **Kenney** (`kenney.nl/assets/<pack>`): download the pack zip from that page. Each Kenney entry's `original_file` in the manifest names the exact file, e.g. `kenney_interface-sounds.zip → Audio/click_001.ogg`. The rule: drop the prefix (`kenney-interface-` → interface-sounds, `kenney-ui-` → ui-audio, `kenney-digital-` → digital-audio, `kenney-impact-` → impact-sounds, `kenney-sci-` → sci-fi-sounds), then match the rest inside `Audio/` ignoring case, with `-` read as `_` (`kenney-digital-phaserup1` → `Audio/phaserUp1.ogg`, `kenney-impact-impactpunch-heavy-000` → `Audio/impactPunch_heavy_000.ogg`). Kenney's originals are OGG too, but unprocessed.
 - Save originals into the user's project (for example `sound-effects-cache/originals/`), never into this skill folder, and pass the file to the script via `--swaps` or by editing a copy of the manifest. Apply the same trim and level as the bundled file.
 
+## soundcn (more CC0 sounds)
+[soundcn](https://www.soundcn.xyz) has 700+ CC0 sounds, mostly Kenney's: clicks, pops, chimes, success and confirmation tones, notifications, and 85 short jingles (steelpan, sax, piano and more, under 3 s). Reach for it when the bundled library has nothing that fits, especially for `ding`, `success` and jingle-style end tags. `scripts/soundcn.py` uses only the standard library:
+```
+python3 scripts/soundcn.py search chime success --out out/          # name, length, category, author, description
+python3 scripts/soundcn.py fetch success-chime:ding jingles-steel-04:ding --out out/
+python3 scripts/soundcn.py fetch click-soft:click --out out/ --kit  # --kit: make it that category's default
+```
+- `fetch` takes `name:category`; the category must be a library category (see `category_map` and `alt_categories` in `sfx/manifest.json`). It decodes each sound into `<out>/sound-effects-cache/soundcn/` and writes a manifest there. Pass that manifest to `sound_pass.py` with `--extra-manifest`.
+- To put one particular sound on one cue, add `"sfx": "<file or name>"` to that cue in `cues.json` (for example `"sfx": "success-chime"`). `swaps.json` still wins over it.
+- **Licences:** only CC0 is fetched. soundcn also lists 110 World of Warcraft sounds owned by Blizzard (all rights reserved). Its website registry wrongly labels them "CC0, Kenney" (checked 6 Dec 2026), so the script reads licences from the GitHub registry and always excludes the `warcraft` category. Never fetch them by hand. soundcn has no page per sound; the source link is the registry item (`https://www.soundcn.xyz/r/<name>.json`), and the author is in its `author` field.
+- soundcn sounds are fetched into the user's project at runtime, never added to this skill's `sfx/` folder.
+
 ## Find more sounds
 When the user wants more or different sounds, search these sources, suggest 3–5 candidates with a link, creator and licence for each, and let the user pick. Before using any of them, open its page, confirm the licence shown today, and check it allows the user's use case (step 0); add it to `CREDITS.txt`. Only use or redistribute a sound as its licence allows. For music, see `MUSIC.md`.
 
@@ -111,6 +123,7 @@ When the user wants more or different sounds, search these sources, suggest 3–
 |---|---|---|
 | Freesound | `https://freesound.org/search/?q=<words>&f=license:"Creative Commons 0"` | Use the CC0 filter. CC0 can be bundled and needs no credit (credit anyway). CC-BY needs credit in the video description; never bundle CC-BY-NC or use it commercially. |
 | Kenney | `https://kenney.nl/assets/category:Audio` | All CC0. Free to use and bundle. |
+| soundcn | `scripts/soundcn.py search <words>` or https://www.soundcn.xyz | CC0 (mostly Kenney). Skip the World of Warcraft set: Blizzard's, all rights reserved; the script excludes it. |
 | Mixkit | `https://mixkit.co/free-sound-effects/<category>/` (e.g. `whoosh`, `typing`) | Mixkit SFX Free License: fine in videos, including monetised ones, but **no redistribution**. Download only into the user's project at runtime; never commit or bundle it. |
 | Pixabay | `https://pixabay.com/sound-effects/search/<words>/` | Free in videos, no credit needed, but no standalone redistribution. The user downloads it in a browser; never bundle it. |
 | Sonniss GDC bundles | `https://sonniss.com/gameaudiogdc/` | Royalty-free in videos; no raw redistribution or AI training. Local use only. |
@@ -124,7 +137,7 @@ Only CC0 sounds may be added to this repo's `sfx/` folder, each with a manifest 
 .sound-effects/bin/python scripts/sound_pass.py --video silent.mp4 --cues cues.json \
   --music track.mp3 --manifest sfx/manifest.json --out out/
 ```
-Add `--use-case "..."`, and `--music-source`/`--music-license` once confirmed. It outputs `after.mp4`, `report.html`, `SOUND.md` (licence check, log, cue → file table, LUFS and peak numbers, the 5 timestamps), `CREDITS.txt`, `beatgrid.png` and `checks/`. Read its log and fix anything over target. If you changed the animation timings, re-render first.
+Add `--use-case "..."`, and `--music-source`/`--music-license` once confirmed. Add `--extra-manifest out/sound-effects-cache/soundcn/manifest.json` when you fetched soundcn sounds (repeatable for other manifests in the same format). It outputs `after.mp4`, `report.html`, `SOUND.md` (licence check, log, cue → file table, LUFS and peak numbers, the 5 timestamps), `CREDITS.txt`, `beatgrid.png` and `checks/`. Read its log and fix anything over target. If you changed the animation timings, re-render first.
 
 ## 7. Swap report
 `sound_pass.py` also writes `report.html`. It lists every cue with its timestamp, category, the sound used (with a play button), the source page, licence and credit, plus the alternatives in that category, each with a play button and a "let model decide" option. Open it for the user. They choose, click **Download swaps.json**, and you re-run with `--swaps swaps.json`. `"auto"` means pick another sound from the alternatives. Keep cue indices stable between runs.

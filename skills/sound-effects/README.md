@@ -34,6 +34,9 @@ The bundled files are compressed OGG previews. If one sounds too rough, every en
 
 **Music:** `MUSIC.md` suggests free tracks by feel (high energy, product demo, calm, tension), all from Mixkit. They're downloaded into your project when picked, never stored in this repo.
 
+## soundcn
+This fork adds [soundcn](https://www.soundcn.xyz) (700+ CC0 UI sounds, mostly from Kenney) as a second library. `scripts/soundcn.py` searches it and fetches sounds into your project. `sound_pass.py --extra-manifest` uses them, and a cue's `"sfx"` field pins one sound to that cue. The World of Warcraft set in soundcn is Blizzard's and is always excluded.
+
 ## Install
 ```
 npx skills add Barty-Bart/motion-graphics
